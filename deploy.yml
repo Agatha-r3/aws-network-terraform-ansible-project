@@ -1,0 +1,68 @@
+---
+- name: Deploy EC2 instance in VPC
+  hosts: localhost
+  gather_facts: no
+  vars:
+    region: us-east-1
+    instance_type: t2.micro
+    key_name: my-key
+    
+  tasks:
+    - name: Create security group
+      amazon.aws.ec2_security_group:
+        name: web-sg
+        description: Web server security group
+        vpc_id: "{{ vpc_id }}"
+        region: "{{ region }}"
+        rules:
+          - proto: tcp
+            ports:
+              - 22
+              - 80
+              - 443
+            cidr_ip: 0.0.0.0/0
+        tags:
+          Name: web-sg
+
+    - name: Launch EC2 instance
+      amazon.aws.ec2_instance:
+        name: web-server
+        image_id: ami-0c02fb55956c7d316  # Amazon Linux 2
+        instance_type: "{{ instance_type }}"
+        key_name: "{{ key_name }}"
+        vpc_subnet_id: "{{ public_subnet_id }}"
+        security_groups:
+          - web-sg
+        region: "{{ region }}"
+        state: present
+        wait: true
+        tags:
+          Environment: production
+      register: ec2
+
+    - name: Add instance to inventory
+      add_host:
+        hostname: "{{ ec2.instances[0].public_ip_address }}"
+        groupname: webservers
+
+- name: Configure web server
+  hosts: webservers
+  become: yes
+  tasks:
+    - name: Install Apache
+      yum:
+        name: httpd
+        state: present
+
+    - name: Start Apache
+      service:
+        name: httpd
+        state: started
+        enabled: yes
+
+    - name: Create index page
+      copy:
+        content: |
+          <h1>Hello from Ansible!</h1>
+          <p>Server deployed via Terraform + Ansible</p>
+        dest: /var/www/html/index.html
